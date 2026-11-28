@@ -140,14 +140,17 @@ def tab(s, rep):
     s = rep(s, '\n        container.addSubview(glassView)\n', '''
         if ngUseHostPosition {
             contentView.insertSubview(glassView, aboveSubview: selectionView)
-            if let items = itemsContainerView { contentView.bringSubviewToFront(items) }
+            contentView.bringSubviewToFront(glassView)
         } else { container.addSubview(glassView) }
 ''')
     s = rep(s, '\n            container.addSubview(glassView)\n', '''
             if ngUseHostPosition {
                 contentView.insertSubview(glassView, aboveSubview: selectionView)
-                if let items = itemsContainerView { contentView.bringSubviewToFront(items) }
+                contentView.bringSubviewToFront(glassView)
             } else { container.addSubview(glassView) }
+''')
+    s = rep(s, '        glassView.resumeRendering()\n', '''        if ngUseHostPosition { contentView.bringSubviewToFront(glassView) }
+        glassView.resumeRendering()
 ''')
     a = s.index('        glassView.captureWillBegin =')
     b = s.index('    private func showTheseus()', a)
@@ -161,6 +164,15 @@ def tab(s, rep):
             guard items.indices.contains(pressed), items[pressed].ngEnabled else { return }
         }
 ''')
+    s = rep(s, '        isDragging = true\n        ngFollowFrame = nil\n        let anchorX', '''        isDragging = true
+        ngFollowFrame = nil
+        if ngUseHostPosition {
+            selectionView.layer.removeAllAnimations()
+            selectionView.alpha = 0
+            selectionView.isHidden = true
+            applyItemTints(selectedAt: selectedIndex, animated: false)
+        }
+        let anchorX''')
     s = rep(s, '        selectionAnimator?.rest(at: restingCenterX, immediate: ngUseHostPosition)\n\n        showTheseus()', '''        showTheseus()
         selectionAnimator?.rest(at: restingCenterX, immediate: ngUseHostPosition)''')
     s = rep(s, '        guard isDragging else { return }\n        let landingIndex', '''        guard isDragging else { return }
@@ -189,13 +201,8 @@ def tab(s, rep):
         } else {
             fadePill(to: 0, spring: Self.pillFadeOutSpring)
         }''')
-    s = rep(s, '        glassView.setCaptureExcludedViews([ngExcludedBar].compactMap { $0 })', '''        glassView.setCaptureExcludedViews([ngExcludedBar].compactMap { $0 })
-        if ngUseHostPosition {
-            var lensConfig = glassView.configuration
-            lensConfig.lensFill = 1
-            lensConfig.lensFillColor = UIColor(white: systemIsDark ? 0.26 : 0.88, alpha: 1)
-            glassView.configuration = lensConfig
-        }''')
+    s = rep(s, '        glassView.setCaptureExcludedViews([ngExcludedBar, selectionView].compactMap { $0 })',
+            '        glassView.setCaptureExcludedViews([ngExcludedBar, selectionView].compactMap { $0 })')
     s = rep(s, '''                    self.placeLens(at: containerFrame)
                     if !self.ngUseHostPosition, self.isPillFading, !self.selectionView.isHidden {''', '''                    self.placeLens(at: containerFrame)
                     if self.ngUseHostPosition {

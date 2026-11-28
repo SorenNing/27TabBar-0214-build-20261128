@@ -135,15 +135,7 @@ def tabbar(s):
 ''')
     s = replace(s, '        glassView.sourceView = sourceView\n        glassView.isHidden', '''        glassView.sourceView = sourceView
         glassView.ngNonblockingRendering = ngUseHostPosition
-        glassView.setCaptureExcludedViews([ngExcludedBar].compactMap { $0 })
-        if ngUseHostPosition {
-            selectionView.isHidden = true
-            selectionView.alpha = 0
-            var lensConfig = glassView.configuration
-            lensConfig.lensFill = 1
-            lensConfig.lensFillColor = UIColor.clear
-            glassView.configuration = lensConfig
-        }
+        glassView.setCaptureExcludedViews([ngExcludedBar, selectionView].compactMap { $0 })
         glassView.isHidden''')
     s = replace(s, '        case .ended, .cancelled, .failed:\n            finishInteraction(rawX: gesture.location(in: self).x)', '''        case .ended:
             finishInteraction(rawX: gesture.location(in: self).x)
