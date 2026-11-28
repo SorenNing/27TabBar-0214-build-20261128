@@ -60,14 +60,17 @@
 @interface WCTabBarView : UIView
 @property(nonatomic, copy) NSArray<WCTabBarItem *> *tabItems;
 @property(nonatomic, copy) NSArray<WCTabBarItemView *> *itemViews;
+@property(nonatomic, copy) NSArray<UIView *> *compatibilityItems;
 @property(nonatomic) NSUInteger selectedIndex;
 @property(nonatomic, copy) void (^itemSelectionHandler)(NSUInteger);
 @property(nonatomic) NSUInteger calls;
 - (UIView *)tabBarItemViewAtIndex:(NSInteger)index;
+- (WCTabBarItemView *)itemViewAtIndex:(NSUInteger)index;
 - (void)onItemViewTouchUpInside:(UIControl *)item;
 @end
 @implementation WCTabBarView
-- (UIView *)tabBarItemViewAtIndex:(NSInteger)index { return self.itemViews[(NSUInteger)index]; }
+- (UIView *)tabBarItemViewAtIndex:(NSInteger)index { return self.compatibilityItems[(NSUInteger)index]; }
+- (WCTabBarItemView *)itemViewAtIndex:(NSUInteger)index { return self.itemViews[index]; }
 - (void)onItemViewTouchUpInside:(UIControl *)item {
     if (!item.enabled || item.tag < 0 || (NSUInteger)item.tag >= self.tabItems.count || !self.itemSelectionHandler) return;
     self.calls += 1; self.itemSelectionHandler((NSUInteger)item.tag);
@@ -131,9 +134,14 @@ int main(void) { @autoreleasepool {
     NSMutableArray *items = [NSMutableArray array], *views = [NSMutableArray array];
     for (NSInteger i=0;i<4;i++) { WCTabBarItem *m=[WCTabBarItem new]; m.title=[NSString stringWithFormat:@"Tab%ld",(long)i]; WCTabBarItemView *v=[WCTabBarItemView new]; v.item=m;v.tag=i;[items addObject:m];[views addObject:v]; }
     bar.tabItems=items;bar.itemViews=views;
+    WCTabBarItemView *hit=[WCTabBarItemView new];hit.item=items[0];hit.tag=0;
+    bar.compatibilityItems=@[[UIView new],[UIView new],[UIView new],[UIView new]];
+    for (NSInteger i=0;i<4;i++) ((UIView *)bar.compatibilityItems[i]).bounds=CGRectMake(0,0,40,60);
     __weak WCTabBarView *weakBar=bar;
     bar.itemSelectionHandler=^(NSUInteger i){ weakBar.selectedIndex=i; };
     CHECK(NGWeChatCopyTabs(bar).entries.count==4);
+    CHECK(NGWCItemView(bar,0)==views[0]);
+    CHECK(NGWeChatActivateTab(bar,0)==0);
     for (NSInteger i=0;i<4;i++) CHECK(NGWeChatActivateTab(bar,i)==i);
     CHECK(bar.calls==4);
     bar.itemSelectionHandler=^(NSUInteger i){(void)i;};
@@ -154,6 +162,6 @@ int main(void) { @autoreleasepool {
     legacyOwner.allow=NO;CHECK(NGWeChatActivateTab(legacy,0)==2 && legacyOwner.didSelectCount==1);
     ((MMTabBarItemView *)legacyViews[0]).unreadCount=128;CHECK([NGWeChatCopyTabs(legacy).entries[0].badge isEqualToString:@"99+"]);
     NGWCInstallClasses();IMP first=NGWCSlots[1].layout;NGWCInstallClasses();CHECK(first==NGWCSlots[1].layout && first!=(IMP)NGWCLayout);
-    ngTestOverlay=YES;CHECK([bar hitTest:CGPointZero withEvent:nil]==nil);bar.hidden=NO;NGSystemTabCaptureBegin();bar.hidden=YES;CHECK(!bar.hidden);NGSystemTabCaptureEnd();bar.hidden=YES;CHECK(bar.hidden);
+    ngTestOverlay=YES;bar.hidden=NO;NGSystemTabCaptureBegin();bar.hidden=YES;CHECK(!bar.hidden);NGSystemTabCaptureEnd();bar.hidden=YES;CHECK(bar.hidden);
     puts("wechat_production_snapshot_activation_hooks_ok");
 }return 0;}

@@ -16,6 +16,10 @@ def main():
     assert '// BODY_INSERTED_HERE' not in data
     assert '*original' in source and 'if (*original) return YES;' in source
     assert 'models.count != 4' in source and 'NGWCOwner(bar, modern)' in source
+    assert 'modern ? "itemViewAtIndex:" : "tabBarItemViewAtIndex:"' in source
+    assert 'modern ? "itemViewAtIndex:" : "tabBarItemViewAtIndex:"' in source
+    assert 'NGWCMethod(bar, sel, 3, \'@\')' in source and 'NGWCIsClass(bar, "WCTabBarView")' in source
+    assert '((UIControl *)control).tag != index' in source
     assert 'NGSystemTabIsCapturing() && [NGWeChatTabsBridge usesOverlay:bar]' in source
     assert 'bar.layer.mask = originalMask' in bridge
     assert 'if !glass.ngHostIsInteracting && !activationPending' in bridge

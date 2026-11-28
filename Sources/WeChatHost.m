@@ -82,7 +82,8 @@ static UIImage *NGWCImage(id value) { return [value isKindOfClass:UIImage.class]
 static UIColor *NGWCColor(id value) { return [value isKindOfClass:UIColor.class] ? value : nil; }
 
 static id NGWCItemView(UIView *bar, NSInteger index) {
-    SEL sel = sel_registerName("tabBarItemViewAtIndex:");
+    BOOL modern = NGWCIsClass(bar, "WCTabBarView");
+    SEL sel = sel_registerName(modern ? "itemViewAtIndex:" : "tabBarItemViewAtIndex:");
     Method method = NGWCMethod(bar, sel, 3, '@');
     if (!method) return nil;
     char arg[32] = {0}; method_getArgumentType(method, 2, arg, sizeof(arg));
@@ -206,7 +207,6 @@ typedef struct {
     IMP selected;
     IMP hidden;
     IMP alpha;
-    IMP hit;
 } NGWCSlot;
 static NGWCSlot NGWCSlots[2] = {{.name = "MMTabBar"}, {.name = "WCTabBarView"}};
 
@@ -249,12 +249,6 @@ static void NGWCAlpha(UIView *bar, SEL cmd, CGFloat alpha) {
     if (slot && slot->alpha) ((void (*)(id, SEL, CGFloat))slot->alpha)(bar, cmd, alpha);
     NGWCRefresh(bar);
 }
-static UIView *NGWCHit(UIView *bar, SEL cmd, CGPoint point, UIEvent *event) {
-    NGWCSlot *slot = NGWCSlotFor(bar);
-    if (NSThread.isMainThread && [NGWeChatTabsBridge usesOverlay:bar]) return nil;
-    return slot && slot->hit ? ((UIView *(*)(id, SEL, CGPoint, UIEvent *))slot->hit)(bar, cmd, point, event) : nil;
-}
-
 static BOOL NGWCInstall(Class cls, SEL sel, IMP replacement, IMP *original, unsigned args, char ret, const char *arg2) {
     if (*original) return YES;
     Method method = class_getInstanceMethod(cls, sel);
@@ -283,10 +277,10 @@ static void NGWCInstallClasses(void) {
     for (NSUInteger i = 0; i < 2; i++) {
         NGWCSlot *slot = &NGWCSlots[i];
         Class cls = objc_getClass(slot->name);
-        if (!cls || !class_getInstanceMethod(cls, sel_registerName("tabBarItemViewAtIndex:"))) continue;
+        SEL itemSelector = sel_registerName(i ? "itemViewAtIndex:" : "tabBarItemViewAtIndex:");
+        if (!cls || !class_getInstanceMethod(cls, itemSelector)) continue;
         slot->cls = cls;
-        // Install input forwarding before layout can claim and mask a native bar.
-        if (!NGWCInstall(cls, @selector(hitTest:withEvent:), (IMP)NGWCHit, &slot->hit, 4, '@', NULL)) continue;
+        // Let the overlay above this bar win normal UIKit hit-testing.
         NGWCInstall(cls, @selector(didMoveToWindow), (IMP)NGWCWindow, &slot->window, 2, 'v', NULL);
         NGWCInstall(cls, sel_registerName(i ? "setSelectedIndex:" : "selectIndex:"), (IMP)NGWCSelected, &slot->selected, 3, 'v', "qQ");
         NGWCInstall(cls, @selector(setHidden:), (IMP)NGWCHidden, &slot->hidden, 3, 'v', "Bc");
