@@ -21,6 +21,8 @@ def main():
     assert 'NGWCMethod(bar, sel, 3, \'@\')' in source and 'NGWCIsClass(bar, "WCTabBarView")' in source
     assert '((UIControl *)control).tag != index' in source
     assert 'NGSystemTabIsCapturing() && [NGWeChatTabsBridge usesOverlay:bar]' in source
+    assert 'NGWCHit' not in source
+    assert '@selector(hitTest:withEvent:)' not in source
     assert 'bar.layer.mask = originalMask' in bridge
     assert 'if !glass.ngHostIsInteracting && !activationPending' in bridge
     assert 'NGWeChatActivateTab(bar, index)' in bridge
