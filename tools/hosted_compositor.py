@@ -118,6 +118,9 @@ def tab(s, rep):
         contentView.bringSubviewToFront(container)''')
     s = rep(s, 'showsSelectedIcon: isSelected && !isDragging,',
             'showsSelectedIcon: isSelected && !(ngUseHostPosition && isDragging),')
+    s = rep(s, '''    private func updateHoveredItem(lensCenterX: CGFloat) {
+        guard isDragging, !itemViews.isEmpty else { return }''', '''    private func updateHoveredItem(lensCenterX: CGFloat) {
+        guard !ngUseHostPosition, isDragging, !itemViews.isEmpty else { return }''')
     s = rep(s, '    @objc private func theseusSettingsDidChange() {\n', '''    @objc private func theseusSettingsDidChange() {
         if ngUseHostPosition {
             ngApplyHostedAppearance(animated: false)
@@ -186,8 +189,6 @@ def tab(s, rep):
             updateSelectionViewFrame(animated: false)
         }
         updateItemColors()''')
-    s = rep(s, '        guard isDragging, !itemViews.isEmpty else { return }',
-            '        guard !ngUseHostPosition, isDragging, !itemViews.isEmpty else { return }')
     s = rep(s, '            self.selectionView.layer.transform = LensMorph.transform(mapping: pillLocal, onto: localFrame)', '''            if !self.ngUseHostPosition {
                 self.selectionView.layer.transform = LensMorph.transform(mapping: pillLocal, onto: localFrame)
             }''')
