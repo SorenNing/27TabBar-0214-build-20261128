@@ -41,7 +41,7 @@ private struct WeChatTabData: Equatable {
         let count = counts[event, default: 0]
         guard count < 8 else { return }
         counts[event] = count + 1
-        let line = "0.2.32 \(event) \(detail)\n"
+        let line = "0.2.33 \(event) \(detail)\n"
         guard let bytes = line.data(using: .utf8),
               let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else { return }
         let url = caches.appendingPathComponent("27TabBar-WeChat.log")
@@ -54,16 +54,12 @@ private struct WeChatTabData: Equatable {
     }
 }
 
-@MainActor private final class WeChatGestureTraceTarget: NSObject {
-    @objc func changed(_ gesture: UIGestureRecognizer) {
-        let name = gesture is UIPanGestureRecognizer ? "pan" : (gesture is UITapGestureRecognizer ? "tap" : "press")
-        WeChatTouchTrace.note("gesture-\(name)", "state=\(gesture.state.rawValue)")
-    }
-}
-
 @MainActor private final class WeChatTouchHost: UIView {
     weak var sourceBar: UIView?
-    weak var target: UIView?
+    weak var target: TheseusTabBar?
+    private var activeTouch: UITouch?
+    private var lastPoint: CGPoint = .zero
+    private var lastTime: TimeInterval = 0
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         guard !isHidden, alpha > 0.02, isUserInteractionEnabled,
@@ -77,9 +73,43 @@ private struct WeChatTabData: Equatable {
         }
         let local = target.convert(point, from: self)
         guard target.point(inside: local, with: event) else { return nil }
-        let hit = target.hitTest(local, with: event)
-        if let hit { WeChatTouchTrace.note("touch-routed", String(describing: type(of: hit))) }
-        return hit
+        WeChatTouchTrace.note("touch-routed", "direct")
+        return self
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard activeTouch == nil, let touch = touches.first, let target else { return }
+        activeTouch = touch
+        let point = touch.location(in: target)
+        lastPoint = point
+        lastTime = touch.timestamp
+        target.scriptedTouchBegan(at: point)
+        WeChatTouchTrace.note("direct-began", "x=\(Int(point.x))")
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard let touch = touches.first(where: { $0 === activeTouch }), let target else { return }
+        let point = touch.location(in: target)
+        let dt = max(touch.timestamp - lastTime, 1.0 / 240.0)
+        let velocity = CGPoint(x: (point.x - lastPoint.x) / dt, y: (point.y - lastPoint.y) / dt)
+        lastPoint = point
+        lastTime = touch.timestamp
+        target.scriptedTouchMoved(to: point, velocity: velocity)
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard let touch = touches.first(where: { $0 === activeTouch }), let target else { return }
+        let point = touch.location(in: target)
+        target.scriptedTouchEnded(at: point)
+        WeChatTouchTrace.note("direct-ended", "x=\(Int(point.x))")
+        activeTouch = nil
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard let touch = touches.first(where: { $0 === activeTouch }), let target else { return }
+        target.scriptedTouchCancelled()
+        WeChatTouchTrace.note("direct-cancelled")
+        activeTouch = nil
     }
 }
 
@@ -94,8 +124,6 @@ private struct WeChatTabData: Equatable {
     private var dots: [UIView] = []
     private var activationPending = false
     private var stopped = false
-    private let gestureTrace = WeChatGestureTraceTarget()
-    private var tracedGestures = Set<ObjectIdentifier>()
     private(set) var presented = false
     private(set) var sourceFrame = CGRect.zero
 
@@ -149,10 +177,6 @@ private struct WeChatTabData: Equatable {
         sourceFrame = frame
         mount(bar, window: window)
         glass.ngApplyHostFrame(touchHost.convert(frame, from: window))
-        for gesture in glass.gestureRecognizers ?? [] {
-            let id = ObjectIdentifier(gesture)
-            if tracedGestures.insert(id).inserted { gesture.addTarget(gestureTrace, action: #selector(WeChatGestureTraceTarget.changed(_:))) }
-        }
         WeChatTouchTrace.note("mounted-window-host", "frame=\(frame) gestures=\(glass.gestureRecognizers?.count ?? 0)")
         timer = Timer(timeInterval: 1.0 / 12, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
@@ -205,8 +229,8 @@ private struct WeChatTabData: Equatable {
         let probe = CGPoint(x: frame.midX, y: frame.midY)
         let hit = window.hitTest(probe, with: nil)
         var route = hit
-        while route != nil && route !== glass { route = route?.superview }
-        WeChatTouchTrace.note("window-hit-overlay", route === glass ? "yes" : "no")
+        while route != nil && route !== touchHost { route = route?.superview }
+        WeChatTouchTrace.note("window-hit-direct-host", route === touchHost ? "yes" : "no")
         updateDots()
     }
 

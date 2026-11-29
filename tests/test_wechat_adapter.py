@@ -24,10 +24,17 @@ def main():
     assert 'window.insertSubview(touchHost, aboveSubview: branch)' in bridge
     assert 'touchHost.addSubview(glass)' in bridge
     assert 'override func hitTest(_ point: CGPoint, with event: UIEvent?)' in bridge
-    assert 'target.hitTest(local, with: event)' in bridge
+    assert 'target.scriptedTouchBegan(at: point)' in bridge
     assert 'touchHost.removeFromSuperview()' in bridge
-    assert 'window.hitTest(probe, with: nil)' in bridge and 'route === glass' in bridge
-    assert 'gesture.addTarget(gestureTrace' in bridge
+    assert 'window.hitTest(probe, with: nil)' in bridge and 'route === touchHost' in bridge
+    assert 'target.scriptedTouchBegan(at: point)' in bridge
+    assert 'target.scriptedTouchMoved(to: point, velocity: velocity)' in bridge
+    assert 'target.scriptedTouchEnded(at: point)' in bridge
+    assert 'target.scriptedTouchCancelled()' in bridge
+    stage_source=(ROOT/'tools/stage.py').read_text()
+    assert 'scriptedTouchCancelled()' in stage_source
+    assert 'if isDragging { endDragImmediately() }' in stage_source
+    assert 'touchesBegan(_ touches:' in bridge and 'touchesMoved(_ touches:' in bridge
     assert 'hasPresentedController' in bridge
     assert 'mounted-window-host' in bridge and 'touch-routed' in bridge
     assert 'NGWCHit' not in source
@@ -37,7 +44,7 @@ def main():
     assert 'NGWeChatActivateTab(bar, index)' in bridge
     assert 'states.removeObject(forKey: bar)' in bridge
     assert 'updating.contains(bar)' in bridge
-    assert '0.2.32' in (ROOT/'tools/build.py').read_text()
+    assert '0.2.33' in (ROOT/'tools/build.py').read_text()
     with tempfile.TemporaryDirectory(prefix='wechat-adapter-') as d:
         p=Path(d)/'main.m';p.write_text(data)
         if '--emit' in sys.argv:

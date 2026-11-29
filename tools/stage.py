@@ -505,7 +505,11 @@ def motion_policy(s):
     s = replace(s, '            ngTap.isEnabled = ngUseHostPosition', '''            ngTap.isEnabled = ngUseHostPosition
             ngPressGesture?.minimumPressDuration = ngUseHostPosition ? 0.15 : 0
             ngPressGesture?.allowableMovement = ngUseHostPosition ? 10 : .greatestFiniteMagnitude''')
-    s = replace(s, '    @objc private func handlePress(_ gesture: TouchTimestampingPressGestureRecognizer) {', '''    @objc private func handlePress(_ gesture: TouchTimestampingPressGestureRecognizer) {
+    s = replace(s, '    @objc private func handlePress(_ gesture: TouchTimestampingPressGestureRecognizer) {', '''    @_spi(Scripting) public func scriptedTouchCancelled() {
+        if isDragging { endDragImmediately() }
+    }
+
+    @objc private func handlePress(_ gesture: TouchTimestampingPressGestureRecognizer) {
         if ngUseHostPosition && !ngAcceptGesture(gesture) { return }''')
     s = replace(s, '    @objc private func handlePan(_ gesture: UIPanGestureRecognizer) {', '''    @objc private func handlePan(_ gesture: UIPanGestureRecognizer) {
         if ngUseHostPosition && !ngAcceptGesture(gesture) { return }''')
