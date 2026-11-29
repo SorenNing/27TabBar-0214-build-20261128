@@ -123,6 +123,9 @@ NGWeChatTabSnapshot *NGWeChatCopyTabs(UIView *bar) {
     if (modern && !NGWCObject(bar, "itemSelectionHandler")) return nil;
     NSArray *models = NGWCArray(NGWCObject(bar, modern ? "tabItems" : "items"));
     if (models.count != 4) return nil;
+    // Match the reference adapter: compatibility items own the exposed UI state.
+    NSArray *compatibility = modern ? NGWCArray(NGWCObject(bar, "items")) : nil;
+    if (compatibility && compatibility.count != models.count) return nil;
     NSInteger selected = modern ? NGWCIndex(bar, "selectedIndex", -1) : -1;
     id selectedItem = modern ? nil : NGWCObject(bar, "selectedItem");
     NSMutableArray<NGWeChatTabEntry *> *entries = [NSMutableArray arrayWithCapacity:4];
@@ -131,8 +134,10 @@ NGWeChatTabSnapshot *NGWeChatCopyTabs(UIView *bar) {
         if (!view || CGRectIsEmpty(view.bounds)) return nil;
         if (modern && (![view isKindOfClass:UIControl.class] || ((UIControl *)view).tag != i)) return nil;
         if (modern && !NGWCMethod(bar, sel_registerName("onItemViewTouchUpInside:"), 3, 'v')) return nil;
-        id model = modern ? models[(NSUInteger)i] : (NGWCObject(view, "item") ?: models[(NSUInteger)i]);
-        id legacy = modern ? NGWCObject(view, "legacyItem") : model;
+        id nativeModel = models[(NSUInteger)i];
+        id model = modern ? nativeModel : (NGWCObject(view, "item") ?: nativeModel);
+        id compatibilityItem = compatibility ? compatibility[(NSUInteger)i] : model;
+        id legacy = modern ? (NGWCObject(view, "legacyItem") ?: compatibilityItem) : model;
         NGWeChatTabEntry *item = [NGWeChatTabEntry new];
         item.identity = model;
         item.title = NGWCString(NGWCObject(model, "title")) ?: NGWCString(NGWCObject(model, "normalTitle"));
@@ -150,9 +155,10 @@ NGWeChatTabSnapshot *NGWeChatCopyTabs(UIView *bar) {
         if (!item.badge.length && unread > 0) item.badge = unread > 99 ? @"99+" : [@(unread) stringValue];
         if ([item.badge isEqualToString:@"0"]) item.badge = nil;
         UIView *badge = NGWCObject(view, "badgeView");
-        item.redDot = NGWCBool(model, "showsRedDot", NO) ||
+        item.redDot = NGWCBool(nativeModel, "showsRedDot", NGWCBool(model, "showsRedDot", NO)) ||
             (!modern && [badge isKindOfClass:UIView.class] && !badge.hidden && !item.badge.length && unread == 0);
-        item.enabled = NGWCBool(model, "isEnabled", NGWCBool(model, "enabled", YES)) && NGWCBool(view, "isEnabled", YES);
+        BOOL modelEnabled = NGWCBool(compatibilityItem, "isEnabled", NGWCBool(compatibilityItem, "enabled", YES));
+        item.enabled = modern ? modelEnabled : (modelEnabled && NGWCBool(view, "isEnabled", YES));
         item.label = NGWCString(NGWCObject(model, "accessibilityLabel")) ?: view.accessibilityLabel;
         item.selectedColor = NGWCColor(NGWCObject(model, "selectedTitleColor")) ?: NGWCColor(NGWCObject(legacy, "selectedTitleColor"));
         item.normalColor = NGWCColor(NGWCObject(model, "titleColor")) ?: NGWCColor(NGWCObject(model, "normalTitleColor"));
@@ -167,19 +173,40 @@ NGWeChatTabSnapshot *NGWeChatCopyTabs(UIView *bar) {
     return snapshot;
 }
 
+static NSString *NGWCActivationStatus = @"not-requested";
+NSString *NGWeChatLastActivationStatus(void) { return NGWCActivationStatus; }
+
 NSInteger NGWeChatActivateTab(UIView *bar, NSInteger index) {
+    NGWCActivationStatus = @"invalid-context";
     if (!NSThread.isMainThread || index < 0 || index >= 4 || !bar.window) return -1;
-    NGWeChatTabSnapshot *before = NGWeChatCopyTabs(bar);
-    if (!before || !before.entries[(NSUInteger)index].enabled) return -1;
-    id control = NGWCItemView(bar, index);
-    if (NGWCIsClass(bar, "WCTabBarView") && [control isKindOfClass:UIControl.class]) {
+    NGWCActivationStatus = @"wrong-process";
+    if (!NGIsWeChatProcess()) return -1;
+    BOOL modern = NGWCIsClass(bar, "WCTabBarView");
+    if (modern) {
+        NGWCActivationStatus = @"owner-mismatch";
+        if (!NGWCOwner(bar, YES)) return -1;
+        NSArray *nativeItems = NGWCArray(NGWCObject(bar, "tabItems"));
+        NSArray *compatibility = NGWCArray(NGWCObject(bar, "items"));
+        NGWCActivationStatus = @"item-count-mismatch";
+        if (nativeItems.count != 4 || (compatibility && compatibility.count != 4)) return -1;
+        id item = (compatibility ?: nativeItems)[(NSUInteger)index];
+        NGWCActivationStatus = @"compatibility-item-disabled";
+        if (!NGWCBool(item, "isEnabled", NGWCBool(item, "enabled", YES))) return -1;
+        id control = NGWCItemView(bar, index);
+        NGWCActivationStatus = @"native-control-missing";
+        if (![control isKindOfClass:UIControl.class]) return -1;
         SEL sel = sel_registerName("onItemViewTouchUpInside:");
         Method method = NGWCMethod(bar, sel, 3, 'v');
         char arg[32] = {0};
         if (method) method_getArgumentType(method, 2, arg, sizeof(arg));
+        NGWCActivationStatus = @"native-action-signature-or-tag";
         if (!method || arg[0] != '@' || ((UIControl *)control).tag != index) return -1;
+        NGWCActivationStatus = ((UIControl *)control).enabled ? @"native-action-invoked" : @"native-action-control-disabled";
         ((void (*)(id, SEL, id))objc_msgSend)(bar, sel, control);
     } else {
+        NGWCActivationStatus = @"legacy-snapshot-or-owner";
+        NGWeChatTabSnapshot *before = NGWeChatCopyTabs(bar);
+        if (!before || !before.entries[(NSUInteger)index].enabled) return -1;
         // Legacy MMTabBar selection must pass the owning controller's delegate.
         UIResponder *responder = NGWCOwner(bar, NO);
         if (![responder isKindOfClass:UITabBarController.class]) return -1;
@@ -195,6 +222,7 @@ NSInteger NGWeChatActivateTab(UIView *bar, NSInteger index) {
             [delegate tabBarController:controller didSelectViewController:target];
         }
     }
+    if (modern) return NGWCIndex(bar, "selectedIndex", -1);
     NGWeChatTabSnapshot *after = NGWeChatCopyTabs(bar);
     return after ? after.selectedIndex : -1;
 }

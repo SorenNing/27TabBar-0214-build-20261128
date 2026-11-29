@@ -1,0 +1,95 @@
+import UIKit
+import Darwin
+
+private enum TestFailure: Error { case check(String) }
+
+@main final class WeChatNativeTestApp: UIResponder, UIApplicationDelegate {
+    var window: UIWindow?
+    private var checks = 0
+    private func check(_ condition: @autoclosure () -> Bool, _ reason: String) throws {
+        guard condition() else { throw TestFailure.check(reason) }
+        checks += 1
+    }
+    func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+        let window = UIWindow(frame: UIScreen.main.bounds)
+        window.rootViewController = NewMainTabBarViewController()
+        self.window = window
+        window.makeKeyAndVisible()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.runTests() }
+        return true
+    }
+    private func drain() { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01)) }
+    private func runTests() {
+        var result: [String: Any]
+        do {
+            guard let window, let owner = window.rootViewController as? NewMainTabBarViewController,
+                  let bar = owner.tabBarView else { throw TestFailure.check("fixture missing") }
+            window.layoutIfNeeded()
+            WeChatTabsBridge.update(bar)
+            let host = window.subviews.first { $0.subviews.contains { $0 is TheseusTabBar } }
+            guard let host, let glass = host.subviews.compactMap({ $0 as? TheseusTabBar }).first else {
+                throw TestFailure.check("production bridge did not mount overlay")
+            }
+            glass.layoutIfNeeded()
+            try check(glass.items.count == 4, "production items missing")
+            try check(host.superview === window, "host not in native UIWindow")
+            let points = (0..<4).map { index in glass.convert(CGPoint(x: glass.bounds.width * (CGFloat(index) + 0.5) / 4, y: glass.bounds.midY), to: window) }
+            for point in points { try check(window.hitTest(point, with: nil) === host, "UIKit did not hit input host") }
+            try check(window.hitTest(CGPoint(x: 20, y: 100), with: nil) !== host, "host intercepted content")
+            let input = NGTestTouch()
+            input.testWindow = window
+            func touch(_ start: Int, _ end: Int, cancel: Bool = false) {
+                input.testPoint = points[start]; input.testTimestamp += 1
+                host.touchesBegan([input], with: nil)
+                input.testTimestamp += 0.1; input.testPoint = points[end]
+                if start != end { host.touchesMoved([input], with: nil) }
+                if cancel { host.touchesCancelled([input], with: nil) }
+                else { host.touchesEnded([input], with: nil) }
+                drain()
+            }
+            for target in [1, 3, 0, 2] {
+                let before = bar.calls
+                touch(target, target)
+                try check(bar.calls == before + 1, "tap did not enter native action")
+                try check(bar.selectedIndex == UInt(target) && glass.selectedIndex == target, "tap readback mismatch")
+            }
+            for target in [3, 0, 2, 1] {
+                let before = bar.calls
+                touch(Int(bar.selectedIndex), target)
+                try check(bar.calls == before + 1, "drag did not enter native action exactly once")
+                try check(bar.selectedIndex == UInt(target) && glass.selectedIndex == target, "drag readback mismatch")
+            }
+            bar.tabItems[2].isEnabled = false
+            bar.items[2].isEnabled = true
+            WeChatTabsBridge.update(bar)
+            try check(glass.items[2].ngEnabled, "compatibility enabled ignored")
+            touch(2, 2)
+            try check(bar.selectedIndex == 2 && glass.selectedIndex == 2, "enabled compatibility item could not select")
+            bar.items[0].isEnabled = false
+            WeChatTabsBridge.update(bar)
+            let beforeDisabled = bar.calls
+            touch(0, 0)
+            try check(bar.calls == beforeDisabled && bar.selectedIndex == 2, "disabled item submitted")
+            bar.items[0].isEnabled = true
+            WeChatTabsBridge.update(bar)
+            bar.rejectSelection = true
+            touch(3, 3)
+            try check(bar.selectedIndex == 2 && glass.selectedIndex == 2, "native rejection was overwritten")
+            bar.rejectSelection = false
+            let beforeCancel = bar.calls
+            touch(1, 3, cancel: true)
+            try check(bar.calls == beforeCancel && bar.selectedIndex == 2, "cancelled drag committed")
+            let mask = bar.layer.mask
+            try check(mask != nil, "native view not masked")
+            WeChatTabsBridge.detach(bar)
+            try check(host.superview == nil && bar.layer.mask == nil, "detach left input host or mask")
+            result = ["status": "passed", "checks": checks, "ui": "real UIKit window and controls", "input": "synthetic UITouch through production touches handlers", "device_test": false]
+        } catch {
+            result = ["status": "failed", "checks": checks, "reason": String(describing: error)]
+        }
+        let output = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("wechat-native-result.json")
+        try? JSONSerialization.data(withJSONObject: result, options: [.prettyPrinted, .sortedKeys]).write(to: output)
+        print(result)
+        exit(result["status"] as? String == "passed" ? 0 : 1)
+    }
+}

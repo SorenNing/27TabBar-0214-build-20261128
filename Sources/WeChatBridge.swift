@@ -41,7 +41,7 @@ private struct WeChatTabData: Equatable {
         let count = counts[event, default: 0]
         guard count < 8 else { return }
         counts[event] = count + 1
-        let line = "0.2.33 \(event) \(detail)\n"
+        let line = "0.2.34 \(event) \(detail)\n"
         guard let bytes = line.data(using: .utf8),
               let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else { return }
         let url = caches.appendingPathComponent("27TabBar-WeChat.log")
@@ -142,6 +142,10 @@ private struct WeChatTabData: Equatable {
         glass.ngUseHostPosition = true
         glass.ngExcludedBar = bar
         glass.ngActivateNative = { [weak self] index in self?.activate(index) }
+        glass.ngInputTrace = { message in
+            let stage = String(message.prefix(while: { $0 != " " }))
+            WeChatTouchTrace.note("theseus-" + stage, message)
+        }
         for _ in 0..<4 {
             let dot = UIView()
             dot.backgroundColor = .systemRed
@@ -280,10 +284,14 @@ private struct WeChatTabData: Equatable {
     }
 
     private func activate(_ index: Int) -> Int? {
-        guard !stopped, !activationPending, let bar = native,
-              let before = NGWeChatCopyTabs(bar), data.indices.contains(index),
-              before.entries.count == 4, before.entries[index].enabled,
-              ObjectIdentifier(before.entries[index].identity as AnyObject) == data[index].identity else { return nil }
+        WeChatTouchTrace.note("selection-request", "index=" + String(index))
+        guard !stopped else { WeChatTouchTrace.note("selection-reject-stopped"); return nil }
+        guard !activationPending else { WeChatTouchTrace.note("selection-reject-pending"); return nil }
+        guard let bar = native, bar.window != nil, data.indices.contains(index) else {
+            WeChatTouchTrace.note("selection-reject-target"); return nil
+        }
+        // Native activation validates the live index, owner and enabled item itself.
+        // Rendering snapshots and transient image/identity changes must not veto a tap.
         activationPending = true
         defer {
             DispatchQueue.main.async { [weak self] in
@@ -293,7 +301,7 @@ private struct WeChatTabData: Equatable {
             }
         }
         let result = NGWeChatActivateTab(bar, index)
-        WeChatTouchTrace.note("native-selection", "requested=\(index) readback=\(result)")
+        WeChatTouchTrace.note("native-selection", "requested=\(index) readback=\(result) status=" + NGWeChatLastActivationStatus())
         return (0..<4).contains(result) ? result : nil
     }
 }

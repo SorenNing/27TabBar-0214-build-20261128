@@ -44,7 +44,15 @@ def main():
     assert 'NGWeChatActivateTab(bar, index)' in bridge
     assert 'states.removeObject(forKey: bar)' in bridge
     assert 'updating.contains(bar)' in bridge
-    assert '0.2.33' in (ROOT/'tools/build.py').read_text()
+    assert 'compatibilityItem, "isEnabled"' in source
+    activation=source.split('NSInteger NGWeChatActivateTab(',1)[1]
+    modern=activation.split('    } else {',1)[0]
+    assert 'NGWeChatCopyTabs' not in modern
+    assert 'compatibility ?: nativeItems' in modern
+    assert 'NGWeChatLastActivationStatus' in source and 'NGWeChatLastActivationStatus()' in bridge
+    assert 'ngInputTrace' in stage_source and 'begin-rejected' in stage_source
+    assert 'ObjectIdentifier(before.entries' not in bridge
+    assert '0.2.34' in (ROOT/'tools/build.py').read_text()
     with tempfile.TemporaryDirectory(prefix='wechat-adapter-') as d:
         p=Path(d)/'main.m';p.write_text(data)
         if '--emit' in sys.argv:

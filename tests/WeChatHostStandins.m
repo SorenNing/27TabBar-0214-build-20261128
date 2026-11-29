@@ -59,6 +59,7 @@
 @end
 @interface WCTabBarView : UIView
 @property(nonatomic, copy) NSArray<WCTabBarItem *> *tabItems;
+@property(nonatomic, copy) NSArray<WCTabBarItem *> *items;
 @property(nonatomic, copy) NSArray<WCTabBarItemView *> *itemViews;
 @property(nonatomic, copy) NSArray<UIView *> *compatibilityItems;
 @property(nonatomic) NSUInteger selectedIndex;
@@ -161,6 +162,29 @@ int main(void) { @autoreleasepool {
     CHECK(NGWeChatCopyTabs(legacy).selectedIndex==0);CHECK(NGWeChatActivateTab(legacy,2)==2 && legacyOwner.didSelectCount==1);
     legacyOwner.allow=NO;CHECK(NGWeChatActivateTab(legacy,0)==2 && legacyOwner.didSelectCount==1);
     ((MMTabBarItemView *)legacyViews[0]).unreadCount=128;CHECK([NGWeChatCopyTabs(legacy).entries[0].badge isEqualToString:@"99+"]);
+    NSMutableArray *compatibility=[NSMutableArray array];
+    for (NSInteger i=0;i<4;i++) [compatibility addObject:[WCTabBarItem new]];
+    bar.items=compatibility;
+    ((WCTabBarItem *)items[1]).enabled=NO;
+    CHECK(NGWeChatCopyTabs(bar).entries[1].enabled); // compatibility items are authoritative
+    ((UIControl *)views[1]).enabled=NO;
+    CHECK(NGWeChatCopyTabs(bar).entries[1].enabled); // native callback handles live control enabled
+    bar.itemSelectionHandler=^(NSUInteger i){ weakBar.selectedIndex=i; };
+    CHECK(NGWeChatActivateTab(bar,1)==3); // original action rejects the disabled control
+    ((UIControl *)views[1]).enabled=YES;
+    CHECK(NGWeChatActivateTab(bar,1)==1);
+    ((WCTabBarItem *)compatibility[1]).enabled=NO;
+    CHECK(!NGWeChatCopyTabs(bar).entries[1].enabled && NGWeChatActivateTab(bar,1)==-1);
+    ((WCTabBarItem *)compatibility[1]).enabled=YES;
+    NSArray *originalSubviews=((UIView *)views[1]).subviews; ((UIView *)views[1]).subviews=[NSMutableArray array];
+    UIImage *normal=((WCTabBarItem *)items[1]).image, *selected=((WCTabBarItem *)items[1]).selectedImage;
+    ((WCTabBarItem *)items[1]).image=nil; ((WCTabBarItem *)items[1]).selectedImage=nil;
+    CHECK(NGWeChatCopyTabs(bar)==nil); // rendering snapshot may be temporarily incomplete
+    CHECK(NGWeChatActivateTab(bar,2)==2); // rendering metadata cannot suppress a valid native action
+    ((WCTabBarItem *)items[1]).image=normal; ((WCTabBarItem *)items[1]).selectedImage=selected;
+    ((UIView *)views[1]).subviews=[originalSubviews mutableCopy];
+    bar.items=@[compatibility[0]];CHECK(NGWeChatCopyTabs(bar)==nil && NGWeChatActivateTab(bar,1)==-1);
+    bar.items=compatibility;
     NGWCInstallClasses();IMP first=NGWCSlots[1].layout;NGWCInstallClasses();CHECK(first==NGWCSlots[1].layout && first!=(IMP)NGWCLayout);
     ngTestOverlay=YES;bar.hidden=NO;NGSystemTabCaptureBegin();bar.hidden=YES;CHECK(!bar.hidden);NGSystemTabCaptureEnd();bar.hidden=YES;CHECK(bar.hidden);
     puts("wechat_production_snapshot_activation_hooks_ok");

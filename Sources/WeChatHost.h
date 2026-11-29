@@ -23,4 +23,5 @@ BOOL NGIsWeChatProcess(void);
 void NGInstallWeChatTabs(void);
 NGWeChatTabSnapshot * _Nullable NGWeChatCopyTabs(UIView *bar);
 NSInteger NGWeChatActivateTab(UIView *bar, NSInteger index);
+NSString *NGWeChatLastActivationStatus(void);
 NS_ASSUME_NONNULL_END

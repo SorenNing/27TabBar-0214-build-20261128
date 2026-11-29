@@ -35,11 +35,14 @@ jobs:
             xcodebuild -downloadComponent MetalToolchain
             xcrun --sdk iphoneos metal --version
           fi
+      - name: Check real UIKit WeChat input and native selection
+        run: python3 tests/test_wechat_native.py
       - name: Compile, sign and verify deb
         run: python3 tools/build.py --targets "$TARGETS"
         env:
           TARGETS: ${{ inputs.targets }}
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: theseus-system-tabs-${{ inputs.targets }}
           path: dist/
