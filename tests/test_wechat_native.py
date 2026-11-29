@@ -20,8 +20,11 @@ def main():
     candidates=[d for runtime,ds in available.items() if '.iOS-' in runtime for d in ds if 'iPhone' in d['name'] and d.get('isAvailable',True)]
     if not candidates:raise RuntimeError('No available iPhone simulator; cannot claim UIKit integration passed.')
     device=next((d for d in candidates if d['state']=='Booted'),candidates[0]);udid=device['udid']
-    if device['state']!='Booted':run('xcrun','simctl','boot',udid)
-    run('xcrun','simctl','bootstatus',udid,'-b',timeout=240)
+    if device['state']!='Booted':
+        run('xcrun','simctl','boot',udid,timeout=180)
+        try:run('xcrun','simctl','bootstatus',udid,'-b',timeout=600)
+        except subprocess.TimeoutExpired as e:
+            raise RuntimeError('Simulator cold boot exceeded 10 minutes: '+str(e))
     bundle='com.ning.27tabbar.native-test'
     with tempfile.TemporaryDirectory(prefix='wechat-native-') as tmp:
         tmp=Path(tmp);staged=tmp/'staged';stage(staged)
