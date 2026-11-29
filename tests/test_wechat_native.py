@@ -25,6 +25,20 @@ def main():
     bundle='com.ning.27tabbar.native-test'
     with tempfile.TemporaryDirectory(prefix='wechat-native-') as tmp:
         tmp=Path(tmp);staged=tmp/'staged';stage(staged)
+        renderer=staged/'TheseusRenderer.swift'
+        text=renderer.read_text()
+        original='''            drawable.addPresentedHandler { shown in
+                guard shown.presentedTime > 0 else { return }
+                DispatchQueue.main.async { visiblePresent(ticket) }
+            }'''
+        substitute='''            commandBuffer.addCompletedHandler { buffer in
+                guard buffer.status == .completed else { return }
+                DispatchQueue.main.async { visiblePresent(ticket) }
+            }'''
+        assert text.count(original)==1
+        renderer.write_text(text.replace(original,substitute))
+        # Intel Simulator lacks drawable presented handlers. Test only this copy;
+        # this verifies input/state integration, not physical display presentation.
         app=tmp/'NativeTest.app';app.mkdir()
         sdk=run('xcrun','--sdk','iphonesimulator','--show-sdk-path',capture=True).strip()
         arch=platform.machine();target=f'{arch}-apple-ios16.0-simulator'
