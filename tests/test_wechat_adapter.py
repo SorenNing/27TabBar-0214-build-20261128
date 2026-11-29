@@ -21,6 +21,15 @@ def main():
     assert 'NGWCMethod(bar, sel, 3, \'@\')' in source and 'NGWCIsClass(bar, "WCTabBarView")' in source
     assert '((UIControl *)control).tag != index' in source
     assert 'NGSystemTabIsCapturing() && [NGWeChatTabsBridge usesOverlay:bar]' in source
+    assert 'window.insertSubview(touchHost, aboveSubview: branch)' in bridge
+    assert 'touchHost.addSubview(glass)' in bridge
+    assert 'override func hitTest(_ point: CGPoint, with event: UIEvent?)' in bridge
+    assert 'target.hitTest(local, with: event)' in bridge
+    assert 'touchHost.removeFromSuperview()' in bridge
+    assert 'window.hitTest(probe, with: nil)' in bridge and 'route === glass' in bridge
+    assert 'gesture.addTarget(gestureTrace' in bridge
+    assert 'hasPresentedController' in bridge
+    assert 'mounted-window-host' in bridge and 'touch-routed' in bridge
     assert 'NGWCHit' not in source
     assert '@selector(hitTest:withEvent:)' not in source
     assert 'bar.layer.mask = originalMask' in bridge
@@ -28,7 +37,7 @@ def main():
     assert 'NGWeChatActivateTab(bar, index)' in bridge
     assert 'states.removeObject(forKey: bar)' in bridge
     assert 'updating.contains(bar)' in bridge
-    assert '0.2.31' in (ROOT/'tools/build.py').read_text()
+    assert '0.2.32' in (ROOT/'tools/build.py').read_text()
     with tempfile.TemporaryDirectory(prefix='wechat-adapter-') as d:
         p=Path(d)/'main.m';p.write_text(data)
         if '--emit' in sys.argv:

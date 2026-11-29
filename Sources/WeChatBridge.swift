@@ -32,9 +32,61 @@ private struct WeChatTabData: Equatable {
     }
 }
 
+// Own the touch boundary above the native WeChat container. The WeChat parent
+// may hit-test only its own native controls and cancel descendant gestures.
+@MainActor private enum WeChatTouchTrace {
+    private static var counts: [String: Int] = [:]
+    private static let io = DispatchQueue(label: "com.ning.27tabbar.wechat-trace", qos: .utility)
+    static func note(_ event: String, _ detail: String = "") {
+        let count = counts[event, default: 0]
+        guard count < 8 else { return }
+        counts[event] = count + 1
+        let line = "0.2.32 \(event) \(detail)\n"
+        guard let bytes = line.data(using: .utf8),
+              let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else { return }
+        let url = caches.appendingPathComponent("27TabBar-WeChat.log")
+        io.async {
+            if !FileManager.default.fileExists(atPath: url.path) { FileManager.default.createFile(atPath: url.path, contents: nil) }
+            guard let file = try? FileHandle(forWritingTo: url) else { return }
+            defer { try? file.close() }
+            do { try file.seekToEnd(); try file.write(contentsOf: bytes) } catch {}
+        }
+    }
+}
+
+@MainActor private final class WeChatGestureTraceTarget: NSObject {
+    @objc func changed(_ gesture: UIGestureRecognizer) {
+        let name = gesture is UIPanGestureRecognizer ? "pan" : (gesture is UITapGestureRecognizer ? "tap" : "press")
+        WeChatTouchTrace.note("gesture-\(name)", "state=\(gesture.state.rawValue)")
+    }
+}
+
+@MainActor private final class WeChatTouchHost: UIView {
+    weak var sourceBar: UIView?
+    weak var target: UIView?
+
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        guard !isHidden, alpha > 0.02, isUserInteractionEnabled,
+              let bar = sourceBar, let target, let window, bar.window === window,
+              !target.isHidden, target.alpha > 0.02, target.isUserInteractionEnabled else { return nil }
+        var ancestor: UIView? = bar
+        while let view = ancestor {
+            guard !view.isHidden, view.alpha > 0.02, view.isUserInteractionEnabled else { return nil }
+            if view === window { break }
+            ancestor = view.superview
+        }
+        let local = target.convert(point, from: self)
+        guard target.point(inside: local, with: event) else { return nil }
+        let hit = target.hitTest(local, with: event)
+        if let hit { WeChatTouchTrace.note("touch-routed", String(describing: type(of: hit))) }
+        return hit
+    }
+}
+
 @MainActor private final class WeChatTabsState {
     weak var native: UIView?
     let glass = TheseusTabBar(frame: .zero)
+    let touchHost = WeChatTouchHost(frame: .zero)
     let nativeMask = CALayer()
     let originalMask: CALayer?
     private var timer: Timer?
@@ -42,6 +94,8 @@ private struct WeChatTabData: Equatable {
     private var dots: [UIView] = []
     private var activationPending = false
     private var stopped = false
+    private let gestureTrace = WeChatGestureTraceTarget()
+    private var tracedGestures = Set<ObjectIdentifier>()
     private(set) var presented = false
     private(set) var sourceFrame = CGRect.zero
 
@@ -49,6 +103,13 @@ private struct WeChatTabData: Equatable {
         native = bar
         originalMask = bar.layer.mask
         nativeMask.backgroundColor = UIColor.clear.cgColor
+        glass.autoresizingMask = []
+        touchHost.backgroundColor = .clear
+        touchHost.clipsToBounds = false
+        touchHost.isUserInteractionEnabled = true
+        touchHost.isAccessibilityElement = false
+        touchHost.sourceBar = bar
+        touchHost.target = glass
         glass.barHeight = 63
         glass.ngUseHostPosition = true
         glass.ngExcludedBar = bar
@@ -67,10 +128,32 @@ private struct WeChatTabData: Equatable {
 
     deinit { timer?.invalidate() }
 
-    func attach(_ bar: UIView, parent: UIView, frame: CGRect) {
+    private func mount(_ bar: UIView, window: UIWindow) {
+        touchHost.frame = window.bounds
+        touchHost.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        var branch: UIView = bar
+        while let parent = branch.superview, parent !== window { branch = parent }
+        guard branch.superview === window else { return }
+        touchHost.isHidden = false
+        if touchHost.superview !== window {
+            touchHost.removeFromSuperview()
+            window.insertSubview(touchHost, aboveSubview: branch)
+        } else if let source = window.subviews.firstIndex(where: { $0 === branch }),
+                  let host = window.subviews.firstIndex(where: { $0 === touchHost }), host <= source {
+            window.insertSubview(touchHost, aboveSubview: branch)
+        }
+        if glass.superview !== touchHost { touchHost.addSubview(glass) }
+    }
+
+    func attach(_ bar: UIView, window: UIWindow, frame: CGRect) {
         sourceFrame = frame
-        glass.ngApplyHostFrame(frame)
-        parent.insertSubview(glass, aboveSubview: bar)
+        mount(bar, window: window)
+        glass.ngApplyHostFrame(touchHost.convert(frame, from: window))
+        for gesture in glass.gestureRecognizers ?? [] {
+            let id = ObjectIdentifier(gesture)
+            if tracedGestures.insert(id).inserted { gesture.addTarget(gestureTrace, action: #selector(WeChatGestureTraceTarget.changed(_:))) }
+        }
+        WeChatTouchTrace.note("mounted-window-host", "frame=\(frame) gestures=\(glass.gestureRecognizers?.count ?? 0)")
         timer = Timer(timeInterval: 1.0 / 12, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, let bar = self.native, !self.stopped else { return }
@@ -81,20 +164,15 @@ private struct WeChatTabData: Equatable {
         if let timer { RunLoop.main.add(timer, forMode: .common) }
     }
 
-    func apply(_ snapshot: NGWeChatTabSnapshot, bar: UIView, parent: UIView, frame: CGRect) {
+    func apply(_ snapshot: NGWeChatTabSnapshot, bar: UIView, window: UIWindow, frame: CGRect) {
         guard !stopped else { return }
-        if glass.superview !== parent { glass.removeFromSuperview(); parent.insertSubview(glass, aboveSubview: bar) }
-        // Navigation transitions can reorder native siblings; keep the same overlay above its source.
-        if let nativeIndex = parent.subviews.firstIndex(where: { $0 === bar }),
-           let glassIndex = parent.subviews.firstIndex(where: { $0 === glass }), glassIndex <= nativeIndex {
-            parent.insertSubview(glass, aboveSubview: bar)
-        }
+        mount(bar, window: window)
         if glass.overrideUserInterfaceStyle != bar.overrideUserInterfaceStyle {
             glass.overrideUserInterfaceStyle = bar.overrideUserInterfaceStyle
         }
         if !glass.ngHostIsInteracting && sourceFrame != frame {
             sourceFrame = frame
-            glass.ngApplyHostFrame(frame)
+            glass.ngApplyHostFrame(touchHost.convert(frame, from: window))
         }
         if !glass.ngHostIsInteracting && !activationPending {
             let next = snapshot.entries.map { WeChatTabData($0) }
@@ -123,6 +201,12 @@ private struct WeChatTabData: Equatable {
         glass.isUserInteractionEnabled = true
         glass.accessibilityElementsHidden = false
         presented = true
+        glass.layoutIfNeeded()
+        let probe = CGPoint(x: frame.midX, y: frame.midY)
+        let hit = window.hitTest(probe, with: nil)
+        var route = hit
+        while route != nil && route !== glass { route = route?.superview }
+        WeChatTouchTrace.note("window-hit-overlay", route === glass ? "yes" : "no")
         updateDots()
     }
 
@@ -140,6 +224,19 @@ private struct WeChatTabData: Equatable {
         }
     }
 
+    func suspend() {
+        guard presented else { return }
+        if let bar = native, bar.layer.mask === nativeMask {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            bar.layer.mask = originalMask
+            CATransaction.commit()
+        }
+        glass.isHidden = true
+        touchHost.isHidden = true
+        presented = false
+    }
+
     func detach() {
         guard !stopped else { return }
         stopped = true
@@ -154,6 +251,7 @@ private struct WeChatTabData: Equatable {
         glass.ngGlassDidPresent = nil
         glass.ngApplyHostFrame(.zero) // the stable library cancels an in-flight drag on host-frame change
         glass.removeFromSuperview()
+        touchHost.removeFromSuperview()
         presented = false
     }
 
@@ -171,6 +269,7 @@ private struct WeChatTabData: Equatable {
             }
         }
         let result = NGWeChatActivateTab(bar, index)
+        WeChatTouchTrace.note("native-selection", "requested=\(index) readback=\(result)")
         return (0..<4).contains(result) ? result : nil
     }
 }
@@ -197,11 +296,16 @@ private struct WeChatTabData: Equatable {
         states.removeObject(forKey: bar)
     }
 
-    private static func layoutFrame(_ bar: UIView, window: UIWindow, parent: UIView) -> CGRect? {
+    private static func hasPresentedController(_ controller: UIViewController) -> Bool {
+        if let presented = controller.presentedViewController, !presented.isBeingDismissed { return true }
+        return controller.children.contains { hasPresentedController($0) }
+    }
+
+    private static func layoutFrame(_ bar: UIView, window: UIWindow) -> CGRect? {
         guard window.traitCollection.userInterfaceIdiom == .phone else { return nil }
         var ancestor: UIView? = bar
         while let view = ancestor {
-            guard !view.isHidden, view.alpha > 0.02 else { return nil }
+            guard !view.isHidden, view.alpha > 0.02, view.isUserInteractionEnabled else { return nil }
             if view === window { break }
             ancestor = view.superview
         }
@@ -212,7 +316,7 @@ private struct WeChatTabData: Equatable {
               abs(box.maxY - window.bounds.maxY) <= window.safeAreaInsets.bottom + 12 else { return nil }
         let rect = CGRect(x: box.minX + 14, y: window.bounds.maxY - window.safeAreaInsets.bottom + 5 - 63,
                           width: box.width - 28, height: 63)
-        return parent.convert(rect, from: window)
+        return rect
     }
 
     @objc(update:) static func update(_ bar: UIView) {
@@ -223,9 +327,16 @@ private struct WeChatTabData: Equatable {
         _ = lifecycle
         guard UIApplication.shared.applicationState != .background,
               !UIAccessibility.isVoiceOverRunning, !UIAccessibility.isReduceTransparencyEnabled,
-              let window = bar.window, let parent = bar.superview,
-              bar.isUserInteractionEnabled,
-              let frame = layoutFrame(bar, window: window, parent: parent),
+              let window = bar.window, bar.superview != nil,
+              bar.isUserInteractionEnabled else {
+            detach(bar)
+            return
+        }
+        if let root = window.rootViewController, hasPresentedController(root) {
+            states.object(forKey: bar)?.suspend()
+            return
+        }
+        guard let frame = layoutFrame(bar, window: window),
               let snapshot = NGWeChatCopyTabs(bar), snapshot.entries.count == 4,
               (0..<4).contains(snapshot.selectedIndex), Bundle.hasTabMetalResources else {
             detach(bar)
@@ -237,9 +348,9 @@ private struct WeChatTabData: Equatable {
         } else {
             state = WeChatTabsState(bar)
             states.setObject(state, forKey: bar)
-            state.attach(bar, parent: parent, frame: frame)
+            state.attach(bar, window: window, frame: frame)
         }
         state.glass.semanticContentAttribute = bar.effectiveUserInterfaceLayoutDirection == .rightToLeft ? .forceRightToLeft : .forceLeftToRight
-        state.apply(snapshot, bar: bar, parent: parent, frame: frame)
+        state.apply(snapshot, bar: bar, window: window, frame: frame)
     }
 }
