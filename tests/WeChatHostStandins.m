@@ -143,7 +143,7 @@ int main(void) { @autoreleasepool {
     CHECK(NGWCItemView(bar,0)==views[0]);
     CHECK(NGWeChatActivateTab(bar,0)==0);
     for (NSInteger i=0;i<4;i++) CHECK(NGWeChatActivateTab(bar,i)==i);
-    CHECK(bar.calls==4);
+    CHECK(bar.calls==5);
     bar.itemSelectionHandler=^(NSUInteger i){(void)i;};
     CHECK(NGWeChatActivateTab(bar,1)==3); // native callback may reject selection
     ((WCTabBarItem *)items[1]).enabled=NO;CHECK(NGWeChatActivateTab(bar,1)==-1);
